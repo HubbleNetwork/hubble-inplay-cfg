@@ -1,0 +1,68 @@
+# DNM: temporary check for HUB-7191. Drop this commit before merging.
+# generate-config.yml is workflow_dispatch only, so it can't run from this
+# branch. This mirrors its setup and artifact upload with fixed sample inputs
+# on GitHub-hosted runners, then downloads the artifact to check it.
+# ci.yml and lint.yml are exercised for real by the PR itself.
+name: DNM action upgrade check
+on:
+  push:
+    branches: [szczys/HUB-7191-pin-actions]
+
+permissions:
+  contents: read
+
+jobs:
+  # Mirrors generate-config.yml's generate job with sample inputs.
+  generate:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: src
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Generate config (sample inputs, default all-zeros key)
+        env:
+          PERIOD_EXPONENT: "12"
+          INTERVAL: "2"
+          PAYLOAD: "FF"
+          OUTPUT_NAME: "dnm-sample.cfg"
+        run: |
+          OUTPUT_NAME="$(basename -- "$OUTPUT_NAME")"
+          mkdir -p out
+          args=(-o "out/$OUTPUT_NAME")
+          [ -n "$PERIOD_EXPONENT" ] && args+=(--period-exponent "$PERIOD_EXPONENT")
+          [ -n "$INTERVAL" ] && args+=(--interval "$INTERVAL")
+          [ -n "$PAYLOAD" ]  && args+=(--payload "$PAYLOAD")
+          python -m hubble_inplay_cfg "${args[@]}"
+          echo "ARTIFACT_PATH=out/$OUTPUT_NAME" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=$OUTPUT_NAME" >> "$GITHUB_ENV"
+
+      - name: Upload config artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.ARTIFACT_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+
+  # Checks that the artifact arrives under the expected name as valid JSON.
+  verify:
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dnm-sample.cfg
+          path: got
+
+      - name: Check artifact contents
+        run: |
+          ls -la got
+          python3 -m json.tool got/dnm-sample.cfg > /dev/null
+          echo "artifact OK"
